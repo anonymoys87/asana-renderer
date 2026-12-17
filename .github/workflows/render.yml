@@ -1,0 +1,46 @@
+name: Render Shorts
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch: {}
+concurrency:
+  group: render
+  cancel-in-progress: false
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PIPER_VOICE: en_US-ryan-high
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install ffmpeg, fonts and Piper
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-dejavu-core > /dev/null
+          pip install -q piper-tts
+      - name: Cache Piper voice
+        uses: actions/cache@v4
+        with:
+          path: voices
+          key: piper-${{ env.PIPER_VOICE }}
+      - name: Download Piper voice (once)
+        run: |
+          mkdir -p voices
+          V="$PIPER_VOICE"; LANG_CODE="${V%%-*}"; REST="${V#*-}"; NAME="${REST%-*}"; QUALITY="${V##*-}"
+          BASE="https://huggingface.co/rhasspy/piper-voices/resolve/main/${LANG_CODE%%_*}/${LANG_CODE}/${NAME}/${QUALITY}"
+          [ -f "voices/$V.onnx" ] || curl -sfL -o "voices/$V.onnx" "$BASE/$V.onnx"
+          [ -f "voices/$V.onnx.json" ] || curl -sfL -o "voices/$V.onnx.json" "$BASE/$V.onnx.json"
+          ls -l voices
+      - name: Render waiting videos
+        env:
+          WORKER_URL: ${{ vars.WORKER_URL }}
+          RENDER_TOKEN: ${{ secrets.RENDER_TOKEN }}
+          PIPER_MODEL: voices/${{ env.PIPER_VOICE }}.onnx
+          MAX_JOBS: "5"
+        run: node render.mjs
